@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 Retrain-from-scratch baseline avec SISA
-- On recharge le modèle SISA original
+- On recharge le modèle SISA original (en anglais)
 - On calcule les métriques AVANT
-- On supprime 3 clients du train et on RECONSTRUIT SISA de zéro
+- On supprime 50 clients du train et on RECONSTRUIT SISA de zéro
 - On recalcule les métriques APRÈS
 """
 
@@ -23,44 +23,23 @@ from xgboost import XGBClassifier
 # =====================================================================
 # 1. CHEMINS
 # =====================================================================
-DATA_PATH = r"C:\Users\mateo\OneDrive\Documents\Master_Projet\german_data_credit.csv"
+# Assurez-vous d'utiliser le fichier CSV avec les titres anglais
+DATA_PATH = r"C:\Users\mateo\OneDrive\Documents\Master_Projet\German_Credit_English.csv"
 SISA_MODEL_PATH = r"C:\Users\mateo\OneDrive\Documents\Master_Projet\sisa_xgb_model.pkl"
-SISA_MODEL_RFS_PATH = r"C:\Users\mateo\OneDrive\Documents\Master_Projet\sisa_xgb_model_rfs_3.pkl"
+SISA_MODEL_RFS_PATH = r"C:\Users\mateo\OneDrive\Documents\Master_Projet\sisa_xgb_model_rfs_50.pkl"
 
 # =====================================================================
-# 2. CHARGER DATASET ORIGINAL + RENOMMER
+# 2. CHARGER DATASET (Déjà en anglais)
 # =====================================================================
 df = pd.read_csv(DATA_PATH)
 
-df = df.rename(columns={
-    'laufkont': 'Compte Courant',
-    'laufzeit': 'Durée (mois)',
-    'moral': 'Historique Crédit',
-    'verw': 'Objet Prêt',
-    'hoehe': 'Montant Crédit',
-    'sparkont': 'Comptes Épargne',
-    'beszeit': 'Durée Emploi',
-    'rate': 'Taux Versement',
-    'famges': 'Situation Familiale',
-    'buerge': 'Autres Débiteurs',
-    'wohnzeit': 'Résidence Actuelle',
-    'verm': 'Propriété',
-    'alter': 'Âge',
-    'weitkred': 'Autres Prêts',
-    'wohn': 'Logement',
-    'bishkred': 'Nombre Crédits',
-    'beruf': 'Emploi',
-    'pers': 'Personnes à Charge',
-    'telef': 'Téléphone',
-    'gastarb': 'Travailleur Étranger',
-    'kredit': 'Risque Crédit (Y)'
-})
+TARGET_COL = "Credit_Risk_Target"
 
-X = df.drop("Risque Crédit (Y)", axis=1)
-y = df["Risque Crédit (Y)"].astype(int)
+X = df.drop(TARGET_COL, axis=1)
+y = df[TARGET_COL].astype(int)
 
 # =====================================================================
-# 3. TRAIN/TEST SPLIT IDENTIQUE AU SCRIPT SISA
+# 3. TRAIN/TEST SPLIT IDENTIQUE
 # =====================================================================
 X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.2, stratify=y, random_state=42
@@ -76,9 +55,9 @@ K = sisa_data["K"]
 print(f"📥 Modèle SISA original chargé ({K} shards).")
 
 # =====================================================================
-# 5. LISTES DE FEATURES + PREPROCESSOR FACTORY
+# 5. FEATURES ANGLAISES + PREPROCESSOR
 # =====================================================================
-numerical_features = ['Durée (mois)', 'Montant Crédit', 'Âge']
+numerical_features = ['Duration_Months', 'Credit_Amount', 'Age_Years']
 categorical_features = [c for c in X.columns if c not in numerical_features]
 
 def make_preprocessor():
@@ -105,22 +84,20 @@ def sisa_predict(models_list, X_input):
     return np.mean(preds, axis=0)
 
 # =====================================================================
-# 6. DÉFINIR LES 50 CLIENTS À OUBLIER (indices df)
+# 6. DÉFINIR LES 50 CLIENTS À OUBLIER
 # =====================================================================
 clients_a_oublier = list(df.sample(50, random_state=42).index)
 
-print(f"\n🧾 Clients à oublier (indices df) : {clients_a_oublier}")
-
 # Vérifier qu'ils sont bien dans le train
 clients_in_train = [idx for idx in clients_a_oublier if idx in X_train.index]
-print(f"✅ Clients réellement dans le train : {clients_in_train}")
+print(f"✅ Nombre de clients à retirer du train : {len(clients_in_train)}")
 
-# Données des oubliés (pour métriques)
+# Données des oubliés (pour calcul de métriques)
 X_forget = X.loc[clients_in_train]
 y_forget = y.loc[clients_in_train]
 
 # =====================================================================
-# 7. METRICS AVANT UNLEARNING (modèle SISA original)
+# 7. METRICS AVANT UNLEARNING
 # =====================================================================
 proba_before_test = sisa_predict(sisa_models_orig, X_test)
 y_pred_before = (proba_before_test > 0.5).astype(int)
@@ -133,21 +110,17 @@ acc_before_forget = accuracy_score(y_forget, y_pred_before_forget)
 print(f"🎯 Accuracy sur les clients oubliés AVANT : {acc_before_forget:.3f}")
 
 # =====================================================================
-# 8. RETRAIN-FROM-SCRATCH : RECONSTRUIRE SISA SANS LES 3 CLIENTS
+# 8. RETRAIN-FROM-SCRATCH : RECONSTRUIRE SISA SANS LES OUBLIÉS
 # =====================================================================
-print("\n🧨 Retrain-from-scratch SISA sans les 3 clients...")
+print(f"\n🧨 Retrain-from-scratch SISA sans les {len(clients_in_train)} clients...")
 
 X_train_rfs = X_train.drop(index=clients_in_train)
 y_train_rfs = y_train.drop(index=clients_in_train)
 
-print(f"🔎 Taille train originale : {len(X_train)}")
-print(f"🔎 Taille train après retrait : {len(X_train_rfs)}")
-
-# Nouveau split en shards
+# Nouveau split en shards sur les données restantes
 shards_indices_rfs = np.array_split(X_train_rfs.index.to_numpy(), K)
 
 sisa_models_rfs = []
-
 start_time = time.time()
 
 for shard_id in range(K):
@@ -179,7 +152,7 @@ UT = end_time - start_time
 print(f"\n✔ Retrain-from-scratch SISA terminé en {UT:.4f} sec.")
 
 # =====================================================================
-# 9. METRICS APRÈS UNLEARNING (RETRAIN-FROM-SCRATCH)
+# 9. METRICS APRÈS UNLEARNING
 # =====================================================================
 proba_after_test = sisa_predict(sisa_models_rfs, X_test)
 y_pred_after = (proba_after_test > 0.5).astype(int)
@@ -190,30 +163,26 @@ y_pred_after_forget = (proba_after_forget > 0.5).astype(int)
 acc_after_forget = accuracy_score(y_forget, y_pred_after_forget)
 
 # =====================================================================
-# 10. CALCUL DES METRICS UNLEARNING (RFS)
+# 10. BILAN DES MÉTRIQUES
 # =====================================================================
 print("\n======================")
-print("📊 RETRAIN-FROM-SCRATCH UNLEARNING METRICS (3 clients)")
+print(f"📊 RETRAIN-FROM-SCRATCH RESULTS ({len(clients_in_train)} clients)")
 print("======================\n")
 
 FA_drop = acc_before_forget - acc_after_forget
 MIA_score = float(np.mean(np.abs(proba_before_forget - proba_after_forget)))
 RA = acc_after
 UD = acc_after - acc_before
-UT_value = UT
-CC = UT_value  # ici, coût = temps de retrain complet
 
-print(f"📉 Accuracy sur les oubliés AVANT : {acc_before_forget:.4f}")
 print(f"📉 Accuracy sur les oubliés APRÈS : {acc_after_forget:.4f}")
 print(f"📉 Forgetting Accuracy (drop) FA : {FA_drop:.4f}")
 print(f"🕵️ MIA Score (sur oubliés) : {MIA_score:.4f}")
 print(f"📈 Retained Accuracy (RA) : {RA:.4f}")
 print(f"⚖️ Utility Drop (UD) : {UD:.4f}")
-print(f"⏱️ Unlearning Time (UT) : {UT_value:.4f} sec")
-print(f"💰 Computational Cost (CC) : {CC:.4f} sec")
+print(f"⏱️ Unlearning Time (UT) : {UT:.4f} sec")
 
 # =====================================================================
-# 11. SAUVEGARDE DU MODÈLE RETRAIN-FROM-SCRATCH
+# 11. SAUVEGARDE
 # =====================================================================
 joblib.dump({"models": sisa_models_rfs, "K": K}, SISA_MODEL_RFS_PATH)
-print(f"\n💾 Modèle SISA retrain-from-scratch (3 oubliés) sauvegardé sous : {SISA_MODEL_RFS_PATH}")
+print(f"\n💾 Modèle SISA RFS sauvegardé sous : {SISA_MODEL_RFS_PATH}")
