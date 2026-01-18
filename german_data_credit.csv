@@ -1,4 +1,4 @@
-laufkont,laufzeit,moral,verw,hoehe,sparkont,beszeit,rate,famges,buerge,wohnzeit,verm,alter,weitkred,wohn,bishkred,beruf,pers,telef,gastarb,kredit
+Checking_Account_Status, Duration_Months, Credit_History, Purpose, Credit_Amount, Savings_Account_Bonds, Employment_Since, Installment_Rate_Percent, Personal_Status_Sex, Other_Debtors_Guarantors, Present_Residence_Since, Property, Age_Years, Other_Installment_Plans, Housing, Number_Existing_Credits, Job_Type, Number_Dependents, Telephone, Foreign_Worker, Credit_Risk_Target
 1,18,4,2,1049,1,2,4,2,1,4,2,21,3,1,1,3,2,1,2,1
 1,9,4,0,2799,1,3,2,3,1,2,1,36,3,1,2,3,1,1,2,1
 2,12,2,9,841,2,4,2,2,1,4,1,23,3,1,1,2,2,1,2,1
