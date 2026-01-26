@@ -1,6 +1,7 @@
 import pandas as pd    
 import matplotlib.pyplot as plt
 import seaborn as sns
+import tensorflow as tf
 
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
@@ -8,6 +9,13 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.model_selection import GridSearchCV
 from sklearn.metrics import classification_report, confusion_matrix
 from sklearn.svm import SVC
+from sklearn.neural_network import MLPClassifier
+from tensorflow import keras
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier, plot_tree
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from xgboost import XGBClassifier
+
 
 
 # Chargement du dataset plus exploration des données
@@ -57,11 +65,10 @@ if not df.empty:
 choix = 0
 
 if not df.empty:
-  if choix == 0:
     X = df.iloc[:, :-1]
     y = df.iloc[:, -1]
     
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 
     # Standardisation
     # On calcule la moyenne/écart-type sur le TRAIN et on l'applique au TEST
@@ -72,12 +79,29 @@ if not df.empty:
 
     print("Données encodées et standardisées.")
     print(f"Exemple de ligne standardisée : \n{X_train_scaled[0]}")
-  else:
-    X = df.iloc[:, :-1]
-    y = df.iloc[:, -1]
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    print("Aucune standardisation appliquée aux données.")
     
+"""
+if not df.empty:
+    # 1. Calcul de la matrice de corrélation
+    # Note : corr() ne calcule par défaut que les variables numériques
+    corr_matrix = df.corr()
+
+    # 2. Configuration de l'affichage
+    plt.figure(figsize=(12, 10))
+    
+    # 3. Création de la heatmap
+    sns.heatmap(corr_matrix, annot=True, fmt=".2f", cmap='coolwarm', linewidths=0.5)
+    
+    plt.title("Matrice de corrélation des variables du crédit")
+    plt.show()
+
+    # 4. Optionnel : Voir spécifiquement la corrélation avec la cible (y)
+    print("\n--- Corrélation des variables avec la cible ---")
+    # On suppose que la dernière colonne est votre cible
+    target_corr = corr_matrix.iloc[:, -1].sort_values(ascending=False)
+    print(target_corr)
+    
+"""
 # Vérification de l'équilibre de la variable cible
 """
 print("\n--- Analyse de la variable cible (y) ---")
@@ -97,9 +121,9 @@ plt.ylabel('Nombre d\'individus')
 plt.show()
 """
 # nous avons un ratio de 70% de bons crédits (1) et 30% de mauvais crédits (0).
-
-# KNN
 """
+# KNN
+
 knn = KNeighborsClassifier()
 
 # 2. Définition de la grille des paramètres à tester
@@ -140,7 +164,7 @@ plt.xlabel('Prédictions')
 plt.ylabel('Vrai labels')
 plt.show()
 """
-
+"""
 # SVM
 
 # 1. Définition du modèle (SVC pour classification)
@@ -174,3 +198,326 @@ print("\n--- Rapport de Classification (SVM Optimisé) ---")
 print(classification_report(y_test, y_pred_svm))
 
 print(f"Score F1 SVM : {grid_svm.best_score_:.4f}")
+"""
+
+"""
+# Régression Logistique
+# 1. Définition du modèle
+# Nous utilisons encore class_weight='balanced' à cause du ratio 70/30
+log_reg = LogisticRegression(max_iter=1000, class_weight='balanced', random_state=42)
+
+# 2. Grille de paramètres
+# On teste différentes forces de régularisation (C) et les deux types de pénalité
+param_grid_lr = {
+    'C': [0.01, 0.1, 1, 10, 100],
+    'penalty': ['l1', 'l2'],
+    'solver': ['liblinear']  # 'liblinear' est nécessaire pour la pénalité l1
+}
+
+# 3. GridSearchCV
+grid_lr = GridSearchCV(log_reg, param_grid_lr, cv=5, scoring='f1', verbose=1)
+
+print("\n--- Recherche des meilleurs paramètres Régression Logistique ---")
+grid_lr.fit(X_train_scaled, y_train)
+
+# 4. Résultats
+print(f"Meilleurs paramètres LogReg : {grid_lr.best_params_}")
+print(f"Meilleur score F1 (Validation) : {grid_lr.best_score_:.4f}")
+
+# 5. Évaluation finale
+y_pred_lr = grid_lr.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (Régression Logistique) ---")
+print(classification_report(y_test, y_pred_lr))
+"""
+
+"""
+# Réseau de Neurones (MLP)
+# 1. Définition du modèle
+# On augmente max_iter pour laisser au réseau le temps de converger
+mlp = MLPClassifier(max_iter=2000, random_state=42)
+
+# 2. Grille de paramètres
+# (10,) signifie 1 couche de 10 neurones
+# (10, 5) signifie 2 couches (une de 10, une de 5)
+param_grid_mlp = {
+    'hidden_layer_sizes': [(10,), (20,), (10, 5)],
+    'activation': ['tanh', 'relu'],
+    'solver': ['lbfgs', 'adam'],
+    'alpha': [0.0001, 0.01, 0.1],
+}
+
+# 3. GridSearchCV
+grid_mlp = GridSearchCV(mlp, param_grid_mlp, cv=5, scoring='f1', verbose=1)
+
+print("\n--- Recherche des meilleurs paramètres Réseau de Neurones (MLP) ---")
+grid_mlp.fit(X_train_scaled, y_train)
+
+# 4. Résultats
+print(f"Meilleurs paramètres MLP : {grid_mlp.best_params_}")
+print(f"Meilleur score F1 (Validation) : {grid_mlp.best_score_:.4f}")
+
+# 5. Évaluation finale
+y_pred_mlp = grid_mlp.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (MLP Optimisé) ---")
+print(classification_report(y_test, y_pred_mlp))
+"""
+
+"""
+# Deep Learning avec TensorFlow/Keras
+# 1. Construction du modèle
+model = keras.models.Sequential([
+    # Première couche cachée (Entrée)
+    keras.layers.Dense(32, activation='relu', input_shape=(X_train_scaled.shape[1],)),
+    keras.layers.Dropout(0.2), # On désactive 20% des neurones pour éviter l'overfitting
+
+    # Deuxième couche cachée
+    keras.layers.Dense(16, activation='relu'),
+    keras.layers.Dropout(0.2),
+    
+    # Couche de sortie (Sigmoid pour classification binaire)
+    keras.layers.Dense(1, activation='sigmoid')
+])
+
+# 2. Compilation
+model.compile(optimizer='adam', 
+              loss='binary_crossentropy', 
+              metrics=['accuracy'])
+
+# 3. Entraînement
+# epochs=100 : le nombre de passages sur les données
+# batch_size=32 : on traite les données par petits groupes
+print("\n--- Entraînement du Deep Learning ---")
+history = model.fit(X_train_scaled, y_train, 
+                    epochs=100, 
+                    batch_size=32, 
+                    validation_split=0.2, 
+                    verbose=0)
+
+# 4. Évaluation
+y_pred_dl = (model.predict(X_test_scaled) > 0.5).astype("int32")
+print("\n--- Rapport de Classification (Deep Learning) ---")
+print(classification_report(y_test, y_pred_dl))
+"""
+
+"""
+# -----------------------------
+# Decision Tree (sans scaling)
+# -----------------------------
+dt = DecisionTreeClassifier(
+    random_state=42,
+    class_weight="balanced"  # utile car ta cible est 70/30
+)
+
+# Grille d'hyperparamètres (simple mais efficace)
+param_grid_dt = {
+    "max_depth": [None, 2, 3, 4, 5, 6, 8, 10],
+    "min_samples_split": [2, 5, 10, 20],
+    "min_samples_leaf": [1, 2, 5, 10],
+    "criterion": ["gini", "entropy"]
+}
+
+grid_dt = GridSearchCV(
+    dt,
+    param_grid_dt,
+    cv=5,
+    scoring="f1",   # tu optimises F1 comme dans tes autres modèles
+    verbose=1,
+    n_jobs=-1
+)
+
+print("\n--- Recherche des meilleurs paramètres Decision Tree ---")
+grid_dt.fit(X_train, y_train)  #  ICI : pas de scaled
+
+print(f"Meilleurs paramètres Decision Tree : {grid_dt.best_params_}")
+print(f"Meilleur score F1 (Validation) : {grid_dt.best_score_:.4f}")
+
+best_dt = grid_dt.best_estimator_
+y_pred_dt = best_dt.predict(X_test)  #  ICI : pas de scaled
+
+print("\n--- Rapport de Classification (Decision Tree) ---")
+print(classification_report(y_test, y_pred_dt))
+
+# Matrice de confusion
+plt.figure(figsize=(6, 4))
+sns.heatmap(confusion_matrix(y_test, y_pred_dt), annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - Decision Tree")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+
+# (Optionnel) Visualiser l'arbre (attention: peut être grand si max_depth=None)
+plt.figure(figsize=(18, 8))
+plot_tree(
+    best_dt,
+    feature_names=X.columns,
+    class_names=["0", "1"],
+    filled=True,
+    rounded=True,
+    max_depth=3  # affiche seulement les 3 premiers niveaux pour rester lisible
+)
+plt.title("Decision Tree (vue partielle, profondeur=3)")
+plt.show()
+"""
+
+"""
+# -----------------------------
+# Random Forest (sans scaling)
+# -----------------------------
+rf = RandomForestClassifier(
+    random_state=42,
+    class_weight="balanced",
+    n_jobs=-1
+)
+
+# Grille d'hyperparamètres raisonnable pour ton dataset (1000 lignes)
+param_grid_rf = {
+    "n_estimators": [100, 200, 300],
+    "max_depth": [None, 5, 10, 15],
+    "min_samples_split": [2, 5, 10],
+    "min_samples_leaf": [1, 2, 5],
+    "max_features": ["sqrt", "log2"]
+}
+
+grid_rf = GridSearchCV(
+    rf,
+    param_grid_rf,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1
+)
+
+print("\n--- Recherche des meilleurs paramètres Random Forest ---")
+grid_rf.fit(X_train, y_train)   # ✅ sans scaling
+
+print(f"Meilleurs paramètres Random Forest : {grid_rf.best_params_}")
+print(f"Meilleur score F1 (Validation) : {grid_rf.best_score_:.4f}")
+
+best_rf = grid_rf.best_estimator_
+
+# Évaluation sur le jeu de test
+y_pred_rf = best_rf.predict(X_test)
+
+print("\n--- Rapport de Classification (Random Forest) ---")
+print(classification_report(y_test, y_pred_rf))
+
+# Matrice de confusion
+plt.figure(figsize=(6, 4))
+sns.heatmap(confusion_matrix(y_test, y_pred_rf), annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - Random Forest")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+
+"""
+# -----------------------------
+# Gradient Boosting (sans scaling)
+# -----------------------------
+gb = GradientBoostingClassifier(random_state=42)
+
+# Grille d'hyperparamètres (raisonnable pour 1000 lignes)
+param_grid_gb = {
+    "n_estimators": [100, 200, 300],
+    "learning_rate": [0.01, 0.05, 0.1],
+    "max_depth": [2, 3, 4],
+    "subsample": [0.8, 1.0],
+    "min_samples_split": [2, 5, 10],
+    "min_samples_leaf": [1, 2, 5]
+}
+
+grid_gb = GridSearchCV(
+    gb,
+    param_grid_gb,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1
+)
+
+print("\n--- Recherche des meilleurs paramètres Gradient Boosting ---")
+grid_gb.fit(X_train, y_train)   # sans scaling
+
+print(f"Meilleurs paramètres Gradient Boosting : {grid_gb.best_params_}")
+print(f"Meilleur score F1 (Validation) : {grid_gb.best_score_:.4f}")
+
+best_gb = grid_gb.best_estimator_
+
+# Évaluation sur le test
+y_pred_gb = best_gb.predict(X_test)
+
+print("\n--- Rapport de Classification (Gradient Boosting) ---")
+print(classification_report(y_test, y_pred_gb))
+
+# Matrice de confusion
+plt.figure(figsize=(6, 4))
+sns.heatmap(confusion_matrix(y_test, y_pred_gb), annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - Gradient Boosting")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+
+
+# -----------------------------
+# XGBoost (sans scaling)
+# -----------------------------
+# Calcul du ratio de classes pour scale_pos_weight
+# classe 0 = mauvais crédit, classe 1 = bon crédit
+neg, pos = y_train.value_counts()[0], y_train.value_counts()[1]
+scale_pos_weight = neg / pos
+
+print(f"scale_pos_weight = {scale_pos_weight:.2f}")
+
+
+xgb = XGBClassifier(
+    objective="binary:logistic",
+    eval_metric="logloss",
+    random_state=42,
+    scale_pos_weight=scale_pos_weight,
+    use_label_encoder=False,
+    n_jobs=-1
+)
+
+# Grille d'hyperparamètres (adaptée à 1000 lignes)
+param_grid_xgb = {
+    "n_estimators": [100, 200, 300],
+    "max_depth": [3, 4, 5],
+    "learning_rate": [0.01, 0.05, 0.1],
+    "subsample": [0.8, 1.0],
+    "colsample_bytree": [0.8, 1.0],
+    "gamma": [0, 0.1, 0.3],
+}
+
+grid_xgb = GridSearchCV(
+    xgb,
+    param_grid_xgb,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1
+)
+
+print("\n--- Recherche des meilleurs paramètres XGBoost ---")
+grid_xgb.fit(X_train, y_train)   # ✅ sans scaling
+
+print(f"Meilleurs paramètres XGBoost : {grid_xgb.best_params_}")
+print(f"Meilleur score F1 (Validation) : {grid_xgb.best_score_:.4f}")
+
+best_xgb = grid_xgb.best_estimator_
+
+y_pred_xgb = best_xgb.predict(X_test)
+
+print("\n--- Rapport de Classification (XGBoost) ---")
+print(classification_report(y_test, y_pred_xgb))
+
+# Matrice de confusion
+plt.figure(figsize=(6, 4))
+sns.heatmap(confusion_matrix(y_test, y_pred_xgb), annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - XGBoost")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+
