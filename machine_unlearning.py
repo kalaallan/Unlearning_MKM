@@ -7,6 +7,8 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report, confusion_matrix
+from sisa import train_sisa, sisa_unlearn, eval_sisa
+
 
 # -----------------------------
 # Chargement du dataset
@@ -28,6 +30,8 @@ X_train, X_test, y_train, y_test = train_test_split(
 
 print(f"Train size : {len(X_train)}")
 print(f"Test size  : {len(X_test)}")
+
+
 
 # -----------------------------
 # Fonction entraînement + évaluation
@@ -95,3 +99,34 @@ train_eval_logreg(
     y_test,
     "Retrain après suppression aléatoire de 10 lignes"
 )
+
+
+# -----------------------------
+# SISA après unlearning
+# -----------------------------
+removed_real_index = X_train.index[indices_remove] 
+
+n_shards = 5
+n_slices = 5
+seed = 42
+
+shards_full, _ = train_sisa(
+    X_train, y_train,
+    n_shards=n_shards,
+    n_slices=n_slices,
+    seed=seed
+)
+eval_sisa(shards_full, X_test, y_test, title="SISA (train complet)")
+
+# -----------------------------
+# 2) Unlearning SISA (retrain partiel)
+# -----------------------------
+shards_unlearned = sisa_unlearn(
+    shards_full=shards_full,
+    X_train_full=X_train,
+    y_train_full=y_train,
+    removed_real_index=removed_real_index,
+    n_slices=n_slices,
+    seed=seed
+)
+eval_sisa(shards_unlearned, X_test, y_test, title="SISA après unlearning")

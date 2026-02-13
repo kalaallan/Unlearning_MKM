@@ -1,6 +1,9 @@
-import pandas as pd    
+import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+import os
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+
 import tensorflow as tf
 
 from sklearn.model_selection import train_test_split
@@ -15,8 +18,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier, plot_tree
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
 from xgboost import XGBClassifier
-
-
+from imblearn.over_sampling import SMOTE, ADASYN
+from imblearn.pipeline import Pipeline
 
 # Chargement du dataset plus exploration des données
 try:
@@ -62,24 +65,59 @@ if not df.empty:
 
 # Séparation des données et standardisation
 
-choix = 0
 
 if not df.empty:
     X = df.iloc[:, :-1]
     y = df.iloc[:, -1]
-    
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, random_state=42, stratify=y
+    )
 
     # Standardisation
     # On calcule la moyenne/écart-type sur le TRAIN et on l'applique au TEST
     scaler = StandardScaler()
-    
+
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
     print("Données encodées et standardisées.")
     print(f"Exemple de ligne standardisée : \n{X_train_scaled[0]}")
-    
+
+# =========================
+# Application de SMOTE
+# =========================
+
+smote = SMOTE(random_state=42)
+
+X_train_smote, y_train_smote = smote.fit_resample(X_train_scaled, y_train)
+X_train_smote_ns, y_train_smote_ns = smote.fit_resample(X_train, y_train)
+
+print("SMOTE appliqué sur le jeu d'entraînement.")
+print("Distribution AVANT SMOTE :")
+print(y_train.value_counts())
+
+print("\nDistribution APRÈS SMOTE :")
+print(pd.Series(y_train_smote).value_counts())
+
+
+# =========================
+# ADASYN (sur-échantillonnage) sur le TRAIN uniquement
+# =========================
+
+adasyn = ADASYN(random_state=42)
+
+X_train_adasyn, y_train_adasyn = adasyn.fit_resample(X_train_scaled, y_train)
+X_train_adasyn_ns, y_train_adasyn_ns = adasyn.fit_resample(X_train, y_train)
+
+print("ADASYN appliqué sur le jeu d'entraînement.")
+print("Distribution AVANT ADASYN :")
+print(y_train.value_counts())
+
+print("\nDistribution APRÈS ADASYN :")
+print(pd.Series(y_train_adasyn).value_counts())
+
+
 """
 if not df.empty:
     # 1. Calcul de la matrice de corrélation
@@ -460,7 +498,7 @@ plt.ylabel("Vrais labels")
 plt.show()
 """
 
-
+"""
 # -----------------------------
 # XGBoost (sans scaling)
 # -----------------------------
@@ -520,4 +558,460 @@ plt.title("Matrice de Confusion - XGBoost")
 plt.xlabel("Prédictions")
 plt.ylabel("Vrais labels")
 plt.show()
+"""
 
+
+"""
+# --- KNN avaec SMOTE ---
+
+
+# 2) Modèle KNN
+knn = KNeighborsClassifier()
+
+# 3) Grille de paramètres
+param_grid = {
+    'n_neighbors': list(range(1, 31)),
+    'weights': ['uniform', 'distance'],
+    'metric': ['euclidean', 'manhattan']
+}
+
+# 4) GridSearch sur les données SMOTE (pas sur le test)
+grid_search = GridSearchCV(
+    estimator=knn,
+    param_grid=param_grid,
+    cv=5,
+    scoring='f1',   # ou 'f1_macro' si tu veux équilibrer l'importance des classes
+    verbose=1,
+    n_jobs=-1
+)
+
+print("\n--- Recherche des meilleurs paramètres KNN (avec SMOTE) ---")
+grid_search.fit(X_train_smote, y_train_smote)
+
+print(f"Meilleurs paramètres trouvés : {grid_search.best_params_}")
+print(f"Meilleur score de validation : {grid_search.best_score_:.4f}")
+
+# 5) Évaluation sur le jeu de test (non-SMOTE)
+best_knn = grid_search.best_estimator_
+y_pred = best_knn.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (KNN + SMOTE) ---")
+print(classification_report(y_test, y_pred))
+
+print("\n--- Matrice de confusion (KNN + SMOTE) ---")
+cm = confusion_matrix(y_test, y_pred)
+print(cm)
+
+# Option plot (si tu veux garder seaborn pour l'affichage uniquement)
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title('Matrice de Confusion - KNN + SMOTE')
+plt.xlabel('Prédictions')
+plt.ylabel('Vrais labels')
+plt.show()
+"""
+
+"""
+# =========================
+# KNN + ADASYN + GridSearch
+# =========================
+
+adasyn = ADASYN(random_state=42)
+X_train_adasyn, y_train_adasyn = adasyn.fit_resample(X_train_scaled, y_train)
+
+# 2) KNN + grille
+knn = KNeighborsClassifier()
+param_grid = {
+    'n_neighbors': list(range(1, 31)),
+    'weights': ['uniform', 'distance'],
+    'metric': ['euclidean', 'manhattan']
+}
+
+# 3) GridSearch sur le train ADASYN
+grid_search = GridSearchCV(
+    knn,
+    param_grid,
+    cv=5,
+    scoring='f1',     # ou 'f1_macro'
+    verbose=1,
+    n_jobs=-1
+)
+
+print("\n--- Recherche des meilleurs paramètres KNN (avec ADASYN) ---")
+grid_search.fit(X_train_adasyn, y_train_adasyn)
+
+print("Meilleurs paramètres :", grid_search.best_params_)
+print("Meilleur score CV :", grid_search.best_score_)
+
+# 4) Test sur le vrai test set (non sur-échantillonné)
+best_knn = grid_search.best_estimator_
+y_pred = best_knn.predict(X_test_scaled)
+
+print("\n--- Rapport de classification (KNN + ADASYN) ---")
+print(classification_report(y_test, y_pred))
+
+print("\n--- Matrice de confusion (KNN + ADASYN) ---")
+cm = confusion_matrix(y_test, y_pred)
+print(cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title('Matrice de Confusion - KNN + ADASYN')
+plt.xlabel('Prédictions')
+plt.ylabel('Vrais labels')
+plt.show()
+"""
+
+
+"""
+# =========================
+# SVM + SMOTE + GridSearch
+# =========================
+
+
+pipe_smote_svm = Pipeline(steps=[
+    ("smote", SMOTE(random_state=42)),
+    ("svm", SVC(random_state=42))
+])
+
+param_grid_svm = {
+    "svm__C": [0.1, 1, 10, 100],
+    "svm__gamma": ["scale", "auto", 0.01, 0.001],
+    "svm__kernel": ["rbf", "poly", "sigmoid"],
+    # Optionnel : tester l'effet de balanced en plus de SMOTE
+    "svm__class_weight": [None, "balanced"]
+}
+
+grid_svm_smote = GridSearchCV(
+    estimator=pipe_smote_svm,
+    param_grid=param_grid_svm,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise"   # utile pour debug si ça recasse
+)
+
+print("\n--- Recherche des meilleurs paramètres SVM + SMOTE ---")
+grid_svm_smote.fit(X_train_scaled, y_train)
+
+print("Meilleurs paramètres :", grid_svm_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_svm_smote.best_score_:.4f}")
+
+y_pred = grid_svm_smote.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (SVM + SMOTE) ---")
+print(classification_report(y_test, y_pred))
+
+print("\nMatrice de confusion :")
+print(confusion_matrix(y_test, y_pred))
+"""
+
+"""
+pipe_adasyn_svm = Pipeline(steps=[
+    ("adasyn", ADASYN(random_state=42)),
+    ("svm", SVC(random_state=42))
+])
+
+param_grid_svm = {
+    "svm__C": [0.1, 1, 10, 100],
+    "svm__gamma": ["scale", "auto", 0.01, 0.001],
+    "svm__kernel": ["rbf", "poly", "sigmoid"],
+    "svm__class_weight": [None, "balanced"]
+}
+
+grid_svm_adasyn = GridSearchCV(
+    estimator=pipe_adasyn_svm,
+    param_grid=param_grid_svm,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres SVM + ADASYN ---")
+grid_svm_adasyn.fit(X_train_scaled, y_train)
+
+print("Meilleurs paramètres :", grid_svm_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_svm_adasyn.best_score_:.4f}")
+
+y_pred = grid_svm_adasyn.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (SVM + ADASYN) ---")
+print(classification_report(y_test, y_pred))
+
+print("\nMatrice de confusion :")
+print(confusion_matrix(y_test, y_pred))
+"""
+
+"""
+# =========================
+# LogReg + SMOTE + GridSearch
+# =========================
+
+pipe_lr_smote = Pipeline([
+    ("smote", SMOTE(random_state=42)),
+    ("lr", LogisticRegression(max_iter=1000, random_state=42))
+])
+
+param_grid_lr = {
+    "lr__C": [0.01, 0.1, 1, 10, 100],
+    "lr__penalty": ["l1", "l2"],
+    "lr__solver": ["liblinear"],
+    "lr__class_weight": [None, "balanced"]
+}
+
+grid_lr_smote = GridSearchCV(
+    pipe_lr_smote,
+    param_grid_lr,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres LogReg + SMOTE ---")
+grid_lr_smote.fit(X_train_scaled, y_train)
+
+print("Meilleurs paramètres :", grid_lr_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_lr_smote.best_score_:.4f}")
+
+y_pred_lr_smote = grid_lr_smote.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (LogReg + SMOTE) ---")
+print(classification_report(y_test, y_pred_lr_smote))
+print("\nMatrice de confusion :\n", confusion_matrix(y_test, y_pred_lr_smote))
+"""
+
+
+"""
+pipe_lr_adasyn = Pipeline([
+    ("adasyn", ADASYN(random_state=42)),
+    ("lr", LogisticRegression(max_iter=1000, random_state=42))
+])
+
+param_grid_lr = {
+    "lr__C": [0.01, 0.1, 1, 10, 100],
+    "lr__penalty": ["l1", "l2"],
+    "lr__solver": ["liblinear"],
+    "lr__class_weight": [None, "balanced"]
+}
+
+grid_lr_adasyn = GridSearchCV(
+    pipe_lr_adasyn,
+    param_grid_lr,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres LogReg + ADASYN ---")
+grid_lr_adasyn.fit(X_train_scaled, y_train)
+
+print("Meilleurs paramètres :", grid_lr_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_lr_adasyn.best_score_:.4f}")
+
+y_pred_lr_adasyn = grid_lr_adasyn.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (LogReg + ADASYN) ---")
+print(classification_report(y_test, y_pred_lr_adasyn))
+print("\nMatrice de confusion :\n", confusion_matrix(y_test, y_pred_lr_adasyn))
+"""
+
+
+"""
+# =========================
+# MLP + SMOTE + GridSearch  
+# =========================
+
+pipe_mlp_smote = Pipeline([
+    ("smote", SMOTE(random_state=42)),
+    ("mlp", MLPClassifier(max_iter=2000, random_state=42))
+])
+
+param_grid_mlp = {
+    "mlp__hidden_layer_sizes": [(10,), (20,), (10, 5)],
+    "mlp__activation": ["tanh", "relu"],
+    "mlp__solver": ["lbfgs", "adam"],
+    "mlp__alpha": [0.0001, 0.01, 0.1]
+}
+
+grid_mlp_smote = GridSearchCV(
+    estimator=pipe_mlp_smote,
+    param_grid=param_grid_mlp,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=1,            # passe à -1 quand tout marche
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres MLP + SMOTE ---")
+grid_mlp_smote.fit(X_train_scaled, y_train)
+
+print("Meilleurs paramètres :", grid_mlp_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_mlp_smote.best_score_:.4f}")
+
+y_pred_mlp_smote = grid_mlp_smote.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (MLP + SMOTE) ---")
+print(classification_report(y_test, y_pred_mlp_smote))
+print("\nMatrice de confusion :\n", confusion_matrix(y_test, y_pred_mlp_smote))
+"""
+
+
+"""
+pipe_mlp_adasyn = Pipeline([
+    ("adasyn", ADASYN(random_state=42)),
+    ("mlp", MLPClassifier(max_iter=2000, random_state=42))
+])
+
+param_grid_mlp = {
+    "mlp__hidden_layer_sizes": [(10,), (20,), (10, 5)],
+    "mlp__activation": ["tanh", "relu"],
+    "mlp__solver": ["lbfgs", "adam"],
+    "mlp__alpha": [0.0001, 0.01, 0.1]
+}
+
+grid_mlp_adasyn = GridSearchCV(
+    estimator=pipe_mlp_adasyn,
+    param_grid=param_grid_mlp,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres MLP + ADASYN ---")
+grid_mlp_adasyn.fit(X_train_scaled, y_train)
+
+print("Meilleurs paramètres :", grid_mlp_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_mlp_adasyn.best_score_:.4f}")
+
+y_pred_mlp_adasyn = grid_mlp_adasyn.predict(X_test_scaled)
+
+print("\n--- Rapport de Classification (MLP + ADASYN) ---")
+print(classification_report(y_test, y_pred_mlp_adasyn))
+print("\nMatrice de confusion :\n", confusion_matrix(y_test, y_pred_mlp_adasyn))
+"""
+
+"""
+# =========================
+# XGBoost + SMOTE + GridSearch
+# =========================
+
+pipe_xgb_smote = Pipeline(steps=[
+    ("smote", SMOTE(random_state=42)),
+    ("xgb", XGBClassifier(
+        objective="binary:logistic",
+        eval_metric="logloss",
+        random_state=42,
+        n_jobs=-1
+        # Option B si tu veux forcer l'équilibre côté poids :
+        # scale_pos_weight=1.0
+    ))
+])
+
+param_grid_xgb = {
+    "xgb__n_estimators": [100, 200, 300],
+    "xgb__max_depth": [3, 4, 5],
+    "xgb__learning_rate": [0.01, 0.05, 0.1],
+    "xgb__subsample": [0.8, 1.0],
+    "xgb__colsample_bytree": [0.8, 1.0],
+    "xgb__gamma": [0, 0.1, 0.3],
+}
+
+grid_xgb_smote = GridSearchCV(
+    estimator=pipe_xgb_smote,
+    param_grid=param_grid_xgb,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=1,            # mets -1 après si tout est stable
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres XGBoost + SMOTE ---")
+grid_xgb_smote.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_xgb_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_xgb_smote.best_score_:.4f}")
+
+y_pred_xgb_smote = grid_xgb_smote.predict(X_test)
+
+print("\n--- Rapport de Classification (XGBoost + SMOTE) ---")
+print(classification_report(y_test, y_pred_xgb_smote))
+
+cm = confusion_matrix(y_test, y_pred_xgb_smote)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - XGBoost + SMOTE")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+
+from imblearn.pipeline import Pipeline as ImbPipeline
+from imblearn.over_sampling import ADASYN
+from xgboost import XGBClassifier
+from sklearn.model_selection import GridSearchCV
+from sklearn.metrics import classification_report, confusion_matrix
+
+pipe_xgb_adasyn = ImbPipeline(steps=[
+    ("adasyn", ADASYN(random_state=42)),
+    ("xgb", XGBClassifier(
+        objective="binary:logistic",
+        eval_metric="logloss",
+        random_state=42,
+        n_jobs=-1
+        # Option B :
+        # scale_pos_weight=1.0
+    ))
+])
+
+param_grid_xgb = {
+    "xgb__n_estimators": [100, 200, 300],
+    "xgb__max_depth": [3, 4, 5],
+    "xgb__learning_rate": [0.01, 0.05, 0.1],
+    "xgb__subsample": [0.8, 1.0],
+    "xgb__colsample_bytree": [0.8, 1.0],
+    "xgb__gamma": [0, 0.1, 0.3],
+}
+
+grid_xgb_adasyn = GridSearchCV(
+    estimator=pipe_xgb_adasyn,
+    param_grid=param_grid_xgb,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres XGBoost + ADASYN ---")
+grid_xgb_adasyn.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_xgb_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_xgb_adasyn.best_score_:.4f}")
+
+y_pred_xgb_adasyn = grid_xgb_adasyn.predict(X_test)
+
+print("\n--- Rapport de Classification (XGBoost + ADASYN) ---")
+print(classification_report(y_test, y_pred_xgb_adasyn))
+
+cm = confusion_matrix(y_test, y_pred_xgb_adasyn)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - XGBoost + ADASYN")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
