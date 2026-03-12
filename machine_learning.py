@@ -1,7 +1,9 @@
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
+import joblib
 import os
+
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 
 import tensorflow as tf
@@ -84,6 +86,8 @@ if not df.empty:
     print("Données encodées et standardisées.")
     print(f"Exemple de ligne standardisée : \n{X_train_scaled[0]}")
 
+
+"""
 # =========================
 # Application de SMOTE
 # =========================
@@ -116,7 +120,7 @@ print(y_train.value_counts())
 
 print("\nDistribution APRÈS ADASYN :")
 print(pd.Series(y_train_adasyn).value_counts())
-
+"""
 
 """
 if not df.empty:
@@ -238,22 +242,22 @@ print(classification_report(y_test, y_pred_svm))
 print(f"Score F1 SVM : {grid_svm.best_score_:.4f}")
 """
 
-"""
+
 # Régression Logistique
 # 1. Définition du modèle
 # Nous utilisons encore class_weight='balanced' à cause du ratio 70/30
-log_reg = LogisticRegression(max_iter=1000, class_weight='balanced', random_state=42)
+log_reg = LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42)
 
 # 2. Grille de paramètres
 # On teste différentes forces de régularisation (C) et les deux types de pénalité
 param_grid_lr = {
-    'C': [0.01, 0.1, 1, 10, 100],
-    'penalty': ['l1', 'l2'],
-    'solver': ['liblinear']  # 'liblinear' est nécessaire pour la pénalité l1
+    "C": [0.01, 0.1, 1, 10, 100],
+    "penalty": ["l1", "l2"],
+    "solver": ["liblinear"],  # 'liblinear' est nécessaire pour la pénalité l1
 }
 
 # 3. GridSearchCV
-grid_lr = GridSearchCV(log_reg, param_grid_lr, cv=5, scoring='f1', verbose=1)
+grid_lr = GridSearchCV(log_reg, param_grid_lr, cv=5, scoring="f1", verbose=1)
 
 print("\n--- Recherche des meilleurs paramètres Régression Logistique ---")
 grid_lr.fit(X_train_scaled, y_train)
@@ -267,7 +271,124 @@ y_pred_lr = grid_lr.predict(X_test_scaled)
 
 print("\n--- Rapport de Classification (Régression Logistique) ---")
 print(classification_report(y_test, y_pred_lr))
+
+# grid_lr est ton GridSearchCV déjà entraîné
+best_model = grid_lr.best_estimator_
+
+# Sauvegarde
+joblib.dump(best_model, "logreg_best.pkl")
+print("Modèle sauvegardé sous 'logreg_best.pkl'")
+
+
+print(df[" Personal_Status_Sex"].value_counts())
+
+# Taux d'acceptation par groupe
+acceptance_rate = df.groupby(" Personal_Status_Sex")[" Credit_Risk_Target"].mean()
+
+print("\nTaux d'acceptation du crédit par groupe :")
+print(acceptance_rate)
+
+acceptance_rate.plot(kind="bar")
+
+bias_ratio = acceptance_rate.min() / acceptance_rate.max()
+
+print("\nBias ratio :", bias_ratio)
+
+plt.title("Taux d'acceptation du crédit par groupe (Personal_Status_Sex)")
+plt.xlabel("Groupe")
+plt.ylabel("Taux d'acceptation")
+plt.show()
+
+# =========================
+# Analyse du biais de genre
+# =========================
+
+# On récupère le groupe depuis le jeu de test
+bias_df = pd.DataFrame(
+    {"group": X_test[" Personal_Status_Sex"], "true": y_test, "pred": y_pred_lr}
+)
+
+# taux d'acceptation du modèle
+acceptance_rate_model = bias_df.groupby("group")["pred"].mean()
+
+print("\nTaux d'acceptation du modèle par groupe :")
+print(acceptance_rate_model)
+
+# Graphique du taux d'acceptation du modèle
+acceptance_rate_model.plot(kind="bar")
+
+plt.title("Taux d'acceptation du modèle par groupe (Personal_Status_Sex)")
+plt.xlabel("Groupe")
+plt.ylabel("Taux d'acceptation du modèle")
+plt.show()
+
+
+def fairness_metrics(y_true, y_pred, sensitive):
+
+    df_fair = pd.DataFrame({"group": sensitive, "true": y_true, "pred": y_pred})
+
+    groups = df_fair["group"].unique()
+
+    # taux de prédiction positive
+    acceptance = df_fair.groupby("group")["pred"].mean()
+
+    # Demographic Parity Difference
+    DPD = acceptance.max() - acceptance.min()
+
+    # Disparate Impact
+    DI = acceptance.min() / acceptance.max()
+
+    # True Positive Rate
+    TPR = df_fair.groupby("group").apply(
+        lambda g: ((g["pred"] == 1) & (g["true"] == 1)).sum() / (g["true"] == 1).sum()
+    )
+
+    # Equal Opportunity Difference
+    EOD = TPR.max() - TPR.min()
+
+    # False Positive Rate
+    FPR = df_fair.groupby("group").apply(
+        lambda g: ((g["pred"] == 1) & (g["true"] == 0)).sum() / (g["true"] == 0).sum()
+    )
+
+    # Predictive Equality
+    pred_equality = FPR.max() - FPR.min()
+
+    return DPD, DI, EOD, pred_equality
+
+
+sensitive_feature = X_test[" Personal_Status_Sex"]
+
+DPD, DI, EOD, PE = fairness_metrics(y_test, y_pred_lr, sensitive_feature)
+
+print("\n===== FAIRNESS METRICS =====")
+print("Demographic Parity Difference (DPD):", round(DPD, 4))
+print("Disparate Impact (DI):", round(DI, 4))
+print("Equal Opportunity Difference (EOD):", round(EOD, 4))
+print("Predictive Equality:", round(PE, 4))
+
 """
+Taux d'acceptation du crédit par groupe :
+ Personal_Status_Sex
+1    0.600000
+2    0.648387
+3    0.733577
+4    0.728261
+Name:  Credit_Risk_Target, dtype: float64
+
+
+Bias ratio : 0.8179104477611939
+
+
+Taux d'acceptation du modèle par groupe :
+group
+1    0.615385
+2    0.419355
+3    0.660377
+4    0.631579
+Name: pred, dtype: float64
+"""
+
 
 """
 # Réseau de Neurones (MLP)
@@ -562,7 +683,7 @@ plt.show()
 
 
 """
-# --- KNN avaec SMOTE ---
+# --- KNN avec SMOTE ---
 
 
 # 2) Modèle KNN
@@ -708,16 +829,15 @@ print(confusion_matrix(y_test, y_pred))
 """
 
 """
-pipe_adasyn_svm = Pipeline(steps=[
-    ("adasyn", ADASYN(random_state=42)),
-    ("svm", SVC(random_state=42))
-])
+pipe_adasyn_svm = Pipeline(
+    steps=[("adasyn", ADASYN(random_state=42)), ("svm", SVC(random_state=42))]
+)
 
 param_grid_svm = {
     "svm__C": [0.1, 1, 10, 100],
     "svm__gamma": ["scale", "auto", 0.01, 0.001],
     "svm__kernel": ["rbf", "poly", "sigmoid"],
-    "svm__class_weight": [None, "balanced"]
+    "svm__class_weight": [None, "balanced"],
 }
 
 grid_svm_adasyn = GridSearchCV(
@@ -727,7 +847,7 @@ grid_svm_adasyn = GridSearchCV(
     scoring="f1",
     verbose=1,
     n_jobs=-1,
-    error_score="raise"
+    error_score="raise",
 )
 
 print("\n--- Recherche des meilleurs paramètres SVM + ADASYN ---")
@@ -743,8 +863,14 @@ print(classification_report(y_test, y_pred))
 
 print("\nMatrice de confusion :")
 print(confusion_matrix(y_test, y_pred))
-"""
 
+# Après ton grid_svm_adasyn.fit(...)
+best_svm_model = grid_svm_adasyn.best_estimator_
+
+# Sauvegarde du pipeline complet (inclut le scaler si présent, ADASYN et le SVM)
+joblib.dump(best_svm_model, "svm_adasyn_credit_model.pkl")
+print("Modèle sauvegardé avec succès.")
+"""
 """
 # =========================
 # LogReg + SMOTE + GridSearch
@@ -785,18 +911,19 @@ print(classification_report(y_test, y_pred_lr_smote))
 print("\nMatrice de confusion :\n", confusion_matrix(y_test, y_pred_lr_smote))
 """
 
-
 """
-pipe_lr_adasyn = Pipeline([
-    ("adasyn", ADASYN(random_state=42)),
-    ("lr", LogisticRegression(max_iter=1000, random_state=42))
-])
+pipe_lr_adasyn = Pipeline(
+    [
+        ("adasyn", ADASYN(random_state=42)),
+        ("lr", LogisticRegression(max_iter=1000, random_state=42)),
+    ]
+)
 
 param_grid_lr = {
     "lr__C": [0.01, 0.1, 1, 10, 100],
-    "lr__penalty": ["l1", "l2"],
+    "lr__penalty": ["l2"],
     "lr__solver": ["liblinear"],
-    "lr__class_weight": [None, "balanced"]
+    "lr__class_weight": [None, "balanced"],
 }
 
 grid_lr_adasyn = GridSearchCV(
@@ -806,11 +933,17 @@ grid_lr_adasyn = GridSearchCV(
     scoring="f1",
     verbose=1,
     n_jobs=1,
-    error_score="raise"
+    error_score="raise",
 )
 
 print("\n--- Recherche des meilleurs paramètres LogReg + ADASYN ---")
 grid_lr_adasyn.fit(X_train_scaled, y_train)
+# Meilleur modèle
+best_model = grid_lr_adasyn.best_estimator_
+
+# Sauvegarde pour IFU
+joblib.dump(best_model, "logreg_adasyn_best.pkl")
+print("\nModèle sauvegardé : logreg_adasyn_best.pkl")
 
 print("Meilleurs paramètres :", grid_lr_adasyn.best_params_)
 print(f"Meilleur score F1 (CV) : {grid_lr_adasyn.best_score_:.4f}")
@@ -822,10 +955,9 @@ print(classification_report(y_test, y_pred_lr_adasyn))
 print("\nMatrice de confusion :\n", confusion_matrix(y_test, y_pred_lr_adasyn))
 """
 
-
 """
 # =========================
-# MLP + SMOTE + GridSearch  
+# MLP + SMOTE + GridSearch
 # =========================
 
 pipe_mlp_smote = Pipeline([
@@ -958,13 +1090,8 @@ plt.ylabel("Vrais labels")
 plt.show()
 """
 
-from imblearn.pipeline import Pipeline as ImbPipeline
-from imblearn.over_sampling import ADASYN
-from xgboost import XGBClassifier
-from sklearn.model_selection import GridSearchCV
-from sklearn.metrics import classification_report, confusion_matrix
-
-pipe_xgb_adasyn = ImbPipeline(steps=[
+"""
+pipe_xgb_adasyn = Pipeline(steps=[
     ("adasyn", ADASYN(random_state=42)),
     ("xgb", XGBClassifier(
         objective="binary:logistic",
@@ -1015,3 +1142,369 @@ plt.title("Matrice de Confusion - XGBoost + ADASYN")
 plt.xlabel("Prédictions")
 plt.ylabel("Vrais labels")
 plt.show()
+"""
+
+"""
+# =========================
+# Decision Tree + SMOTE + GridSearch (sans scaling)
+# =========================
+
+
+pipe_dt_smote = Pipeline(steps=[
+    ("smote", SMOTE(random_state=42)),
+    ("dt", DecisionTreeClassifier(
+        random_state=42,
+        class_weight="balanced"
+    ))
+])
+
+param_grid_dt = {
+    "dt__max_depth": [None, 2, 3, 4, 5, 6, 8, 10],
+    "dt__min_samples_split": [2, 5, 10, 20],
+    "dt__min_samples_leaf": [1, 2, 5, 10],
+    "dt__criterion": ["gini", "entropy"]
+}
+
+grid_dt_smote = GridSearchCV(
+    estimator=pipe_dt_smote,
+    param_grid=param_grid_dt,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres Decision Tree + SMOTE ---")
+grid_dt_smote.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_dt_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_dt_smote.best_score_:.4f}")
+
+y_pred_dt_smote = grid_dt_smote.predict(X_test)
+
+print("\n--- Rapport de Classification (Decision Tree + SMOTE) ---")
+print(classification_report(y_test, y_pred_dt_smote))
+
+cm = confusion_matrix(y_test, y_pred_dt_smote)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - Decision Tree + SMOTE")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+
+# (Optionnel) Visualiser l'arbre (attention: peut être grand si max_depth=None)
+best_dt_smote = grid_dt_smote.best_estimator_.named_steps["dt"]
+
+plt.figure(figsize=(18, 8))
+plot_tree(
+    best_dt_smote,
+    feature_names=X.columns,   # si X est un DataFrame
+    class_names=["0", "1"],
+    filled=True,
+    rounded=True,
+    max_depth=3
+)
+plt.title("Decision Tree + SMOTE (vue partielle, profondeur=3)")
+plt.show()
+"""
+
+"""
+# =========================
+# Decision Tree + ADASYN + GridSearch (sans scaling)
+# =========================
+
+pipe_dt_adasyn = Pipeline(
+    steps=[
+        ("adasyn", ADASYN(random_state=42)),
+        ("dt", DecisionTreeClassifier(random_state=42, class_weight="balanced")),
+    ]
+)
+param_grid_dt = {
+    "dt__max_depth": [None, 2, 3, 4, 5, 6, 8, 10],
+    "dt__min_samples_split": [2, 5, 10, 20],
+    "dt__min_samples_leaf": [1, 2, 5, 10],
+    "dt__criterion": ["gini", "entropy"],
+}
+
+grid_dt_adasyn = GridSearchCV(
+    estimator=pipe_dt_adasyn,
+    param_grid=param_grid_dt,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise",
+)
+
+print("\n--- Recherche des meilleurs paramètres Decision Tree + ADASYN ---")
+grid_dt_adasyn.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_dt_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_dt_adasyn.best_score_:.4f}")
+
+y_pred_dt_adasyn = grid_dt_adasyn.predict(X_test)
+
+print("\n--- Rapport de Classification (Decision Tree + ADASYN) ---")
+print(classification_report(y_test, y_pred_dt_adasyn))
+
+cm = confusion_matrix(y_test, y_pred_dt_adasyn)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues")
+plt.title("Matrice de Confusion - Decision Tree + ADASYN")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+
+# (Optionnel) Visualiser l'arbre
+best_dt_adasyn = grid_dt_adasyn.best_estimator_.named_steps["dt"]
+
+plt.figure(figsize=(18, 8))
+plot_tree(
+    best_dt_adasyn,
+    feature_names=X.columns,  # si X est un DataFrame
+    class_names=["0", "1"],
+    filled=True,
+    rounded=True,
+    max_depth=3,
+)
+plt.title("Decision Tree + ADASYN (vue partielle, profondeur=3)")
+plt.show()
+"""
+
+"""
+# =========================
+# Random Forest + SMOTE + GridSearch (sans scaling)
+# =========================
+
+pipe_rf_smote = Pipeline(steps=[
+    ("smote", SMOTE(random_state=42)),
+    ("rf", RandomForestClassifier(
+        random_state=42,
+        class_weight="balanced",
+        n_jobs=-1
+    ))
+])
+
+param_grid_rf = {
+    "rf__n_estimators": [100, 200, 300],
+    "rf__max_depth": [None, 5, 10, 15],
+    "rf__min_samples_split": [2, 5, 10],
+    "rf__min_samples_leaf": [1, 2, 5],
+    "rf__max_features": ["sqrt", "log2"]
+}
+
+grid_rf_smote = GridSearchCV(
+    estimator=pipe_rf_smote,
+    param_grid=param_grid_rf,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise"
+)
+
+print("\n--- Recherche des meilleurs paramètres Random Forest + SMOTE ---")
+grid_rf_smote.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_rf_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_rf_smote.best_score_:.4f}")
+
+y_pred_rf_smote = grid_rf_smote.predict(X_test)
+
+print("\n--- Rapport de Classification (Random Forest + SMOTE) ---")
+print(classification_report(y_test, y_pred_rf_smote))
+
+cm = confusion_matrix(y_test, y_pred_rf_smote)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt='d', cmap='Blues')
+plt.title("Matrice de Confusion - Random Forest + SMOTE")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+
+"""
+# =========================
+# Random Forest + ADASYN + GridSearch (sans scaling)
+# =========================
+
+pipe_rf_adasyn = Pipeline(
+    steps=[
+        ("adasyn", ADASYN(random_state=42)),
+        (
+            "rf",
+            RandomForestClassifier(random_state=42, class_weight="balanced", n_jobs=-1),
+        ),
+    ]
+)
+param_grid_rf = {
+    "rf__n_estimators": [100, 200, 300],
+    "rf__max_depth": [None, 5, 10, 15],
+    "rf__min_samples_split": [2, 5, 10],
+    "rf__min_samples_leaf": [1, 2, 5],
+    "rf__max_features": ["sqrt", "log2"],
+}
+grid_rf_adasyn = GridSearchCV(
+    estimator=pipe_rf_adasyn,
+    param_grid=param_grid_rf,  # même grille
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise",
+)
+
+print("\n--- Recherche des meilleurs paramètres Random Forest + ADASYN ---")
+grid_rf_adasyn.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_rf_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_rf_adasyn.best_score_:.4f}")
+
+y_pred_rf_adasyn = grid_rf_adasyn.predict(X_test)
+
+print("\n--- Rapport de Classification (Random Forest + ADASYN) ---")
+print(classification_report(y_test, y_pred_rf_adasyn))
+
+cm = confusion_matrix(y_test, y_pred_rf_adasyn)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues")
+plt.title("Matrice de Confusion - Random Forest + ADASYN")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+
+"""
+# =========================
+# Gradient Boosting + SMOTE + GridSearch (sans scaling)
+# =========================
+
+
+pipe_gb_smote = Pipeline(
+    steps=[
+        ("smote", SMOTE(random_state=42)),
+        ("gb", GradientBoostingClassifier(random_state=42)),
+    ]
+)
+
+param_grid_gb = {
+    "gb__n_estimators": [100, 200, 300],
+    "gb__learning_rate": [0.01, 0.05, 0.1],
+    "gb__max_depth": [2, 3, 4],
+    "gb__subsample": [0.8, 1.0],
+    "gb__min_samples_split": [2, 5, 10],
+    "gb__min_samples_leaf": [1, 2, 5],
+}
+
+grid_gb_smote = GridSearchCV(
+    estimator=pipe_gb_smote,
+    param_grid=param_grid_gb,
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise",
+)
+
+print("\n--- Recherche des meilleurs paramètres Gradient Boosting + SMOTE ---")
+grid_gb_smote.fit(X_train, y_train)  # sans scaling
+
+print("Meilleurs paramètres :", grid_gb_smote.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_gb_smote.best_score_:.4f}")
+
+y_pred_gb_smote = grid_gb_smote.predict(X_test)
+
+print("\n--- Rapport de Classification (Gradient Boosting + SMOTE) ---")
+print(classification_report(y_test, y_pred_gb_smote))
+
+cm = confusion_matrix(y_test, y_pred_gb_smote)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues")
+plt.title("Matrice de Confusion - Gradient Boosting + SMOTE")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+"""
+# =========================
+# Gradient Boosting + ADASYN + GridSearch (sans scaling)
+# =========================
+
+pipe_gb_adasyn = Pipeline(
+    steps=[
+        ("adasyn", ADASYN(random_state=42)),
+        ("gb", GradientBoostingClassifier(random_state=42)),
+    ]
+)
+param_grid_gb = {
+    "gb__n_estimators": [100, 200, 300],
+    "gb__learning_rate": [0.01, 0.05, 0.1],
+    "gb__max_depth": [2, 3, 4],
+    "gb__subsample": [0.8, 1.0],
+    "gb__min_samples_split": [2, 5, 10],
+    "gb__min_samples_leaf": [1, 2, 5],
+}
+grid_gb_adasyn = GridSearchCV(
+    estimator=pipe_gb_adasyn,
+    param_grid=param_grid_gb,  # même grille
+    cv=5,
+    scoring="f1",
+    verbose=1,
+    n_jobs=-1,
+    error_score="raise",
+)
+
+print("\n--- Recherche des meilleurs paramètres Gradient Boosting + ADASYN ---")
+grid_gb_adasyn.fit(X_train, y_train)
+
+print("Meilleurs paramètres :", grid_gb_adasyn.best_params_)
+print(f"Meilleur score F1 (CV) : {grid_gb_adasyn.best_score_:.4f}")
+
+y_pred_gb_adasyn = grid_gb_adasyn.predict(X_test)
+
+print("\n--- Rapport de Classification (Gradient Boosting + ADASYN) ---")
+print(classification_report(y_test, y_pred_gb_adasyn))
+
+cm = confusion_matrix(y_test, y_pred_gb_adasyn)
+print("\nMatrice de confusion :\n", cm)
+
+plt.figure(figsize=(6, 4))
+sns.heatmap(cm, annot=True, fmt="d", cmap="Blues")
+plt.title("Matrice de Confusion - Gradient Boosting + ADASYN")
+plt.xlabel("Prédictions")
+plt.ylabel("Vrais labels")
+plt.show()
+"""
+
+
+"""
+# --- appelle de Unlearning ---
+
+# Liste des paliers d'oubli que tu souhaites tester
+paliers_oubli = [5, 20, 50, 100]
+
+print("\n--- ANALYSE COMPARATIVE IFU ---")
+
+for n in paliers_oubli:
+    # On sélectionne les n premiers indices (ou d'autres indices de ton choix)
+    indices_a_oublier = list(range(n))
+
+    print(f"\n>>> Test pour n={n} échantillons à oublier")
+
+    # On lance le processus IFU
+    # Le script va charger le modèle original à chaque itération
+    # pour garantir que les tests sont indépendants
+    run_ifu_process(X_train_scaled, y_train, X_test_scaled, y_test, indices_a_oublier)
+"""
